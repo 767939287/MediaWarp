@@ -1,9 +1,12 @@
 package config
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/AkimioJR/MediaWarp/constants"
+
+	"gopkg.in/yaml.v3"
 )
 
 // 程序版本信息
@@ -18,9 +21,36 @@ type VersionInfo struct {
 
 // 上游媒体服务器相关设置
 type MediaServerSetting struct {
+	Name string                    `yaml:"name"` // 服务器名称，用于日志区分，可省略
+	Port uint16                    `yaml:"port"` // MediaWarp 监听端口
 	Type constants.MediaServerType `yaml:"type"` // 媒体服务器类型
 	ADDR string                    `yaml:"addr"` // 地址
 	AUTH string                    `yaml:"auth"` // 认证授权KEY
+}
+
+// UnmarshalYAML 解析单台上游媒体服务器配置
+//
+// type 为必填项：若缺失则直接报错，避免静默回退为默认的 Emby
+func (s *MediaServerSetting) UnmarshalYAML(value *yaml.Node) error {
+	var raw struct {
+		Name string                     `yaml:"name"`
+		Port uint16                     `yaml:"port"`
+		Type *constants.MediaServerType `yaml:"type"`
+		ADDR string                     `yaml:"addr"`
+		AUTH string                     `yaml:"auth"`
+	}
+	if err := value.Decode(&raw); err != nil {
+		return err
+	}
+	if raw.Type == nil {
+		return fmt.Errorf("缺少必填字段 type（可选值：Emby、Jellyfin、FNTV）")
+	}
+	s.Name = raw.Name
+	s.Port = raw.Port
+	s.Type = *raw.Type
+	s.ADDR = raw.ADDR
+	s.AUTH = raw.AUTH
+	return nil
 }
 
 // 日志设置
@@ -92,6 +122,14 @@ type AlistStrmSetting struct {
 	List   []AlistSetting `yaml:"list"`
 }
 
+// 下一集直链预提取设置
+type PrefetchSetting struct {
+	Enable                bool          `yaml:"enable"`                  // 是否启用下一集直链预提取
+	RefreshInterval       float64       `yaml:"refresh_interval"`        // 定时刷新间隔（视频时长百分比），默认 0.25
+	MaxConcurrentPrefetch int           `yaml:"max_concurrent_prefetch"` // 最大并发预提取数，默认 3
+	PrefetchCacheTTL      time.Duration `yaml:"prefetch_cache_ttl"`      // 预提取直链缓存有效期，默认 2h
+}
+
 // 字幕设置
 type SubtitleSetting struct {
 	Enable   bool     `yaml:"enable"`
@@ -101,13 +139,13 @@ type SubtitleSetting struct {
 }
 
 type Setting struct {
-	Port         uint16              `yaml:"port"`
-	MediaServer  MediaServerSetting  `yaml:"server"`
-	Logger       LoggerSetting       `yaml:"log"`
-	Cache        CacheSetting        `yaml:"cache"`
-	Web          WebSetting          `yaml:"web"`
-	ClientFilter ClientFilterSetting `yaml:"client"`
-	HTTPStrm     HTTPStrmSetting     `yaml:"http_strm"`
-	AlistStrm    AlistStrmSetting    `yaml:"alist_strm"`
-	Subtitle     SubtitleSetting     `yaml:"subtitle"`
+	Servers      []MediaServerSetting `yaml:"servers"`
+	Logger       LoggerSetting        `yaml:"log"`
+	Cache        CacheSetting         `yaml:"cache"`
+	Web          WebSetting           `yaml:"web"`
+	ClientFilter ClientFilterSetting  `yaml:"client"`
+	HTTPStrm     HTTPStrmSetting      `yaml:"http_strm"`
+	AlistStrm    AlistStrmSetting     `yaml:"alist_strm"`
+	Subtitle     SubtitleSetting      `yaml:"subtitle"`
+	Prefetch     PrefetchSetting      `yaml:"prefetch"`
 }

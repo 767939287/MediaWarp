@@ -1,11 +1,15 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"time"
+
+	"github.com/AkimioJR/MediaWarp/constants"
 
 	"gopkg.in/yaml.v3"
 )
@@ -20,15 +24,15 @@ var (
 		Arch:       runtime.GOARCH,
 	}
 
-	Port         uint16              // MediaWarp开放端口
-	MediaServer  MediaServerSetting  // 上游媒体服务器设置
-	Logger       LoggerSetting       // 日志设置
-	Cache        CacheSetting        // 缓存设置
-	Web          WebSetting          // Web服务器设置
-	ClientFilter ClientFilterSetting // 客户端过滤设置
-	HTTPStrm     HTTPStrmSetting     // HTTPSTRM设置
-	AlistStrm    AlistStrmSetting    // AlistStrm设置
-	Subtitle     SubtitleSetting     // 字幕设置
+	Servers      []MediaServerSetting // 上游媒体服务器列表（每台服务器独立监听端口）
+	Logger       LoggerSetting        // 日志设置
+	Cache        CacheSetting         // 缓存设置
+	Web          WebSetting           // Web服务器设置
+	ClientFilter ClientFilterSetting  // 客户端过滤设置
+	HTTPStrm     HTTPStrmSetting      // HTTPSTRM设置
+	AlistStrm    AlistStrmSetting     // AlistStrm设置
+	Subtitle     SubtitleSetting      // 字幕设置
+	Prefetch     PrefetchSetting      // 预提取设置
 )
 
 // 获取版本信息
@@ -82,8 +86,8 @@ func CostomDir() string {
 // MediaWarp监听地址
 //
 // 监听所有网卡
-func ListenAddr() string {
-	return fmt.Sprintf(":%d", Port)
+func ListenAddr(port uint16) string {
+	return fmt.Sprintf(":%d", port)
 }
 
 // 初始化configManager
@@ -109,8 +113,12 @@ func loadConfig(path string) error {
 		return fmt.Errorf("解析配置文件失败: %v", err)
 	}
 
-	Port = s.Port
-	MediaServer = s.MediaServer
+	servers, err := normalizeMediaServers(s.Servers)
+	if err != nil {
+		return err
+	}
+
+	Servers = servers
 	Logger = s.Logger
 	Cache = s.Cache
 	Web = s.Web
@@ -118,6 +126,78 @@ func loadConfig(path string) error {
 	HTTPStrm = s.HTTPStrm
 	AlistStrm = s.AlistStrm
 	Subtitle = s.Subtitle
+	Prefetch = s.Prefetch
+	if Prefetch.RefreshInterval <= 0 {
+		Prefetch.RefreshInterval = 0.25 // 默认每 25% 视频时长刷新一次
+	}
+	if Prefetch.RefreshInterval > 1 {
+		Prefetch.RefreshInterval = 1 // 刷新间隔不应超过视频本身时长
+	}
+	if Prefetch.PrefetchCacheTTL <= 0 {
+		Prefetch.PrefetchCacheTTL = 2 * time.Hour // 默认预提取缓存有效期 2h
+	}
+	if Prefetch.PrefetchCacheTTL < time.Second {
+		Prefetch.PrefetchCacheTTL = time.Second // bigcache 的 LifeWindow 至少为 1s
+	}
+	if Prefetch.MaxConcurrentPrefetch <= 0 {
+		Prefetch.MaxConcurrentPrefetch = 3
+	}
+	if Prefetch.MaxConcurrentPrefetch > 64 {
+		Prefetch.MaxConcurrentPrefetch = 64
+	}
+	return nil
+}
+
+// 规范化并校验上游媒体服务器列表
+//
+// 为省略名称的服务器补充默认名称，并检查端口、地址、类型是否合法以及端口是否重复
+func normalizeMediaServers(servers []MediaServerSetting) ([]MediaServerSetting, error) {
+	if len(servers) == 0 {
+		return nil, errors.New("配置文件中未配置任何上游媒体服务器（servers）")
+	}
+
+	normalized := make([]MediaServerSetting, 0, len(servers))
+	ports := make(map[uint16]string, len(servers))
+
+	for index, server := range servers {
+		if server.Name == "" {
+			server.Name = fmt.Sprintf("服务器%d", index+1)
+		}
+		if server.Port == 0 {
+			return nil, fmt.Errorf("%s 的监听端口（port）不能为 0", server.Name)
+		}
+		if err := validateMediaServerAddr(server); err != nil {
+			return nil, err
+		}
+		switch server.Type {
+		case constants.EMBY, constants.JELLYFIN, constants.FNTV:
+		default:
+			return nil, fmt.Errorf("%s 的媒体服务器类型（type）不支持：%s", server.Name, server.Type)
+		}
+		if existName, ok := ports[server.Port]; ok {
+			return nil, fmt.Errorf("%s 与 %s 的监听端口（port）重复：%d", existName, server.Name, server.Port)
+		}
+		ports[server.Port] = server.Name
+		normalized = append(normalized, server)
+	}
+
+	return normalized, nil
+}
+
+// 校验媒体服务器地址
+//
+// 要求是 http(s)://host[:port] 形式，避免缺少协议头导致运行期才暴露错误
+func validateMediaServerAddr(server MediaServerSetting) error {
+	if server.ADDR == "" {
+		return fmt.Errorf("%s 的媒体服务器地址（addr）不能为空", server.Name)
+	}
+	parsed, err := url.Parse(server.ADDR)
+	if err != nil {
+		return fmt.Errorf("%s 的媒体服务器地址（addr）无效：%v", server.Name, err)
+	}
+	if (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+		return fmt.Errorf("%s 的媒体服务器地址（addr）必须是 http(s)://host[:port] 形式：%s", server.Name, server.ADDR)
+	}
 	return nil
 }
 

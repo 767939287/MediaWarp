@@ -22,7 +22,7 @@ import (
 type FNTVHandler struct {
 	routerRules     []RegexpRouteRule      // 正则路由规则
 	proxy           *httputil.ReverseProxy // 反向代理
-	httpStrmHandler StrmHandlerFunc
+	httpStrmHandler *HTTPStrmHandler       // HTTPStrm 直链处理器
 }
 
 func NewFNTVHandler(addr string) (*FNTVHandler, error) {
@@ -43,22 +43,20 @@ func NewFNTVHandler(addr string) (*FNTVHandler, error) {
 		},
 	}
 
-	if config.Web.Enable {
-		if config.Web.Index || config.Web.Danmaku || config.Web.Head != "" {
-			handler.routerRules = append(
-				handler.routerRules,
-				RegexpRouteRule{
-					Regexp: constants.FNTVRegexp.ModifyIndex,
-					Handler: responseModifyCreater(
-						handler.proxy.Rewrite,
-						generateWebModifier(constants.FNTV),
-					),
-				},
-			)
-		}
+	if config.Web.Enable { // 只要启用 Web 功能就注册首页规则，具体注入内容由 generateWebModifier 内部判断
+		handler.routerRules = append(
+			handler.routerRules,
+			RegexpRouteRule{
+				Regexp: constants.FNTVRegexp.ModifyIndex,
+				Handler: responseModifyCreater(
+					handler.proxy.Rewrite,
+					generateWebModifier(constants.FNTV),
+				),
+			},
+		)
 	}
 
-	handler.httpStrmHandler, err = getHTTPStrmHandler()
+	handler.httpStrmHandler, err = newHTTPStrmHandler(false)
 	if err != nil {
 		return nil, fmt.Errorf("创建 HTTPStrm 处理器失败: %w", err)
 	}
@@ -74,6 +72,16 @@ func (handler *FNTVHandler) ReverseProxy(writer http.ResponseWriter, request *ht
 // 获取正则路由表
 func (handler *FNTVHandler) GetRegexpRouteRules() []RegexpRouteRule {
 	return handler.routerRules
+}
+
+// 获取下一集直链预提取服务（飞牛影视暂不支持预提取）
+func (*FNTVHandler) GetPrefetchService() *PrefetchService {
+	return nil
+}
+
+// 获取媒体服务器类型
+func (*FNTVHandler) GetType() constants.MediaServerType {
+	return constants.FNTV
 }
 
 // 获取图片缓存正则表达式
@@ -132,7 +140,7 @@ func (handler *FNTVHandler) ModifyStream(rw *http.Response) error {
 			return nil
 		}
 
-		redirectURL := handler.httpStrmHandler(urlRes.String(), rw.Request.Header.Get("User-Agent"))
+		redirectURL := handler.httpStrmHandler.Handle(urlRes.String(), rw.Request.Header.Get("User-Agent"))
 		jsonChain.Set(
 			"data.direct_link_qualities.0.resolution",
 			"HTTPStrm 直链",

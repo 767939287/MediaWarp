@@ -13,7 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func InitRouter() *gin.Engine {
+func InitRouter(mediaServerHandler handler.MediaServerHandler) *gin.Engine {
 	ginR := gin.New()
 	ginR.Use(
 		middleware.Logger(),
@@ -26,6 +26,11 @@ func InitRouter() *gin.Engine {
 		logging.Info("客户端过滤中间件已启用")
 	} else {
 		logging.Info("客户端过滤中间件未启用")
+	}
+
+	if config.Prefetch.Enable {
+		ginR.Use(middleware.PrefetchProgress(mediaServerHandler))
+		logging.Info("预提取进度中间件已启用")
 	}
 
 	mediawarpRouter := ginR.Group("/MediaWarp")
@@ -51,14 +56,13 @@ func InitRouter() *gin.Engine {
 
 	handlers := make(gin.HandlersChain, 0, 3)
 	if config.Cache.Enable {
-		mediaServerHandler := handler.GetMediaServer()
 		{
 			if config.Cache.ImageTTL > 0 {
 				if mediaServerHandler.GetImageCacheRegexp() != nil {
 					logging.Infof("图片缓存中间件已启用, TTL: %s", config.Cache.ImageTTL.String())
 					handlers = append(handlers, middleware.ImageCache(config.Cache.ImageTTL, mediaServerHandler.GetImageCacheRegexp()))
 				} else {
-					logging.Warningf("媒体服务器 %s 不支持图片缓存, 未添加图片缓存中间件", config.MediaServer.Type.String())
+					logging.Warningf("媒体服务器 %s 不支持图片缓存, 未添加图片缓存中间件", mediaServerHandler.GetType().String())
 				}
 			} else {
 				logging.Infof("图片缓存中间件未启用, TTL: %s", config.Cache.ImageTTL.String())
@@ -71,7 +75,7 @@ func InitRouter() *gin.Engine {
 					logging.Infof("字幕缓存中间件已启用, TTL: %s", config.Cache.SubtitleTTL.String())
 					handlers = append(handlers, middleware.SubtitleCache(config.Cache.SubtitleTTL, mediaServerHandler.GetSubtitleCacheRegexp()))
 				} else {
-					logging.Warningf("媒体服务器 %s 不支持字幕缓存, 未添加字幕缓存中间件", config.MediaServer.Type.String())
+					logging.Warningf("媒体服务器 %s 不支持字幕缓存, 未添加字幕缓存中间件", mediaServerHandler.GetType().String())
 				}
 			} else {
 				logging.Infof("字幕缓存中间件未启用, TTL: %s", config.Cache.SubtitleTTL.String())
@@ -81,7 +85,7 @@ func InitRouter() *gin.Engine {
 		logging.Info("全局缓存未启用, 未添加缓存中间件")
 	}
 
-	handlers = append(handlers, getRegexpRouterHandler())
+	handlers = append(handlers, getRegexpRouterHandler(mediaServerHandler))
 	ginR.NoRoute(handlers...)
 	return ginR
 }
@@ -90,8 +94,7 @@ func InitRouter() *gin.Engine {
 //
 // 从媒体服务器处理结构体中获取正则路由规则
 // 依次匹配请求, 找到对应的处理器
-func getRegexpRouterHandler() gin.HandlerFunc {
-	mediaServerHandler := handler.GetMediaServer()
+func getRegexpRouterHandler(mediaServerHandler handler.MediaServerHandler) gin.HandlerFunc {
 	middlewareChain := NewMiddlewareChain().
 		Add(QueryKeyCaseInsensitive).
 		Add(DisableCompression)

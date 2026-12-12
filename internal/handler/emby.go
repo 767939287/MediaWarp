@@ -33,7 +33,8 @@ type EmbyHandler struct {
 	client          *emby.Client           // Emby客户端
 	routerRules     []RegexpRouteRule      // 正则路由规则
 	proxy           *httputil.ReverseProxy // 反向代理
-	httpStrmHandler StrmHandlerFunc
+	httpStrmHandler *HTTPStrmHandler       // HTTPStrm 直链处理器
+	prefetch        *PrefetchService       // 下一集直链预提取服务
 	// playbackInfoMutex sync.Map // 视频流处理并发控制，确保同一个 item ID 的重定向请求串行化，避免重复获取缓存
 }
 
@@ -73,18 +74,16 @@ func NewEmbyServerHandler(addr string, apiKey string) (*EmbyHandler, error) {
 			},
 		}
 
-		if config.Web.Enable {
-			if config.Web.Index || config.Web.Head != "" || config.Web.ExternalPlayerUrl || config.Web.VideoTogether {
-				handler.routerRules = append(handler.routerRules,
-					RegexpRouteRule{
-						Regexp: constants.EmbyRegexp.Router.ModifyIndex,
-						Handler: responseModifyCreater(
-							handler.proxy.Rewrite,
-							generateWebModifier(constants.EMBY),
-						),
-					},
-				)
-			}
+		if config.Web.Enable { // 只要启用 Web 功能就注册首页规则，具体注入内容由 generateWebModifier 内部判断
+			handler.routerRules = append(handler.routerRules,
+				RegexpRouteRule{
+					Regexp: constants.EmbyRegexp.Router.ModifyIndex,
+					Handler: responseModifyCreater(
+						handler.proxy.Rewrite,
+						generateWebModifier(constants.EMBY),
+					),
+				},
+			)
 		}
 		if config.Subtitle.Enable && config.Subtitle.SRT2ASS {
 			handler.routerRules = append(handler.routerRules,
@@ -98,10 +97,11 @@ func NewEmbyServerHandler(addr string, apiKey string) (*EmbyHandler, error) {
 			)
 		}
 	}
-	handler.httpStrmHandler, err = getHTTPStrmHandler()
+	handler.httpStrmHandler, err = newHTTPStrmHandler(true)
 	if err != nil {
 		return nil, fmt.Errorf("创建 HTTPStrm 处理器失败: %w", err)
 	}
+	handler.prefetch = newPrefetchService(client, handler.httpStrmHandler, addr)
 	return &handler, nil
 }
 
@@ -113,6 +113,16 @@ func (handler *EmbyHandler) ReverseProxy(rw http.ResponseWriter, req *http.Reque
 // 正则路由表
 func (handler *EmbyHandler) GetRegexpRouteRules() []RegexpRouteRule {
 	return handler.routerRules
+}
+
+// 获取下一集直链预提取服务
+func (handler *EmbyHandler) GetPrefetchService() *PrefetchService {
+	return handler.prefetch
+}
+
+// 获取媒体服务器类型
+func (handler *EmbyHandler) GetType() constants.MediaServerType {
+	return handler.client.GetType()
 }
 
 func (handler *EmbyHandler) GetImageCacheRegexp() *regexp.Regexp {
@@ -292,7 +302,7 @@ func (handler *EmbyHandler) VideosHandler(ctx *gin.Context) {
 			switch strmFileType {
 			case constants.HTTPStrm:
 				if mediasource.Protocol != nil && *mediasource.Protocol == emby.HTTP {
-					ctx.Redirect(http.StatusFound, handler.httpStrmHandler(*mediasource.Path, ctx.Request.UserAgent()))
+					ctx.Redirect(http.StatusFound, handler.httpStrmHandler.Handle(*mediasource.Path, ctx.Request.UserAgent()))
 					return
 				}
 

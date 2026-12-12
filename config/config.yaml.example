@@ -1,9 +1,16 @@
-﻿port: 9000                                  # MideWarp 监听端口
+﻿servers:                                    # 上游媒体服务器列表，每台服务器监听一个独立端口
+  - name: my-emby                           # 服务器名称（仅用于日志区分，可省略）
+    port: 9000                              # MediaWarp 监听端口，不能与其他服务器重复
+    type: Emby                              # 媒体服务器类型（可选选项：Emby、Jellyfin、FNTV）
+    addr: http://localhost:8096             # 媒体服务器地址（FNTV默认端口号为8005而不是5666）
+    auth: 2eaxxxxxxxxxa8                    # 媒体服务器认证方式（FNTV不需要这一项）
 
-server:                                     # 媒体服务器相关设置
-  type: Emby                                # 媒体服务器类型（可选选项：Emby、Jellyfin、 FNTV）
-  addr: http://localhost:8096               # 媒体服务器地址（FNTV默认端口号为8005而不是5666）
-  auth: 2eaxxxxxxxxxa8                      # 媒体服务器认证方式（FNTV不需要这一项）
+  # 需要多台服务器时，按同样的格式继续追加即可
+  # - name: my-jellyfin
+  #   port: 9001
+  #   type: Jellyfin
+  #   addr: http://localhost:8097
+  #   auth: xxxxxxxxxxxx
 
 log:                                        # 日志设定
   access:                                   # 访问日志设定
@@ -86,3 +93,9 @@ subtitle:                                   # 字体相关设置（仅 Emby 支�
   ass_style:                                # SRT 字幕转 ASS 字幕使用的样式
     - "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding"
     - "Style: Default,楷体,20,&H03FFFFFF,&H00FFFFFF,&H00000000,&H02000000,-1,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1"
+
+prefetch:                                   # 下一集直链预提取（仅 Emby/Jellyfin 的 HTTPStrm）
+  enable: false                             # 是否启用：播放开始后预先解析下一集直链并定时刷新
+  refresh_interval: 0.25                    # 定时刷新间隔（视频时长百分比），默认 0.25，最小 30 秒
+  max_concurrent_prefetch: 3                # 最大并发预提取数
+  prefetch_cache_ttl: 2h                    # 预提取直链缓存有效期，默认 2h

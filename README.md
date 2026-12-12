@@ -81,6 +81,8 @@ MediaWarp 是**前置于 EmbyServer/Jellyfin/飞牛影视 的反向代理服务�
 - [x] 适配 Jellyfin
 - [ ] 适配 Plex
 - [x] 适配 飞牛影视
+- [x] 支持多服务器（每台上游媒体服务器独立监听端口）
+- [x] 下一集直链预提取（播放开始后定时刷新缓存，Emby/Jellyfin HTTPStrm）
 - [x] 支持播放网盘转码内容（仅飞牛影视 AlistStrm 模式）
 
 - [ ] ~~利用 Redis 做数据缓存~~

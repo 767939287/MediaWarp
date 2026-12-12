@@ -53,7 +53,9 @@ jobs:
         id: meta
         uses: docker/metadata-action@v6
         with:
-          images: ${{ secrets.DOCKERHUB_USERNAME }}/mediawarp
+          images: |
+            ${{ secrets.DOCKERHUB_USERNAME }}/mediawarp
+            ghcr.io/${{ github.repository_owner }}/mediawarp
           tags: ${{ inputs.tags }}
           labels: |
             org.opencontainers.image.title=MediaWarp
@@ -72,6 +74,14 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Login to GHCR
+        if: ${{ inputs.push }}
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build Image
         uses: docker/build-push-action@v7

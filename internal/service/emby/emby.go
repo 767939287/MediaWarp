@@ -68,6 +68,31 @@ func (client *Client) ItemsServiceQueryItem(ids string, limit int, fields string
 	return itemResponse, nil
 }
 
+// QueryItems 查询 Items API，返回原始响应体
+//
+// 供预提取等服务使用，调用方可自由指定查询参数
+func (client *Client) QueryItems(params url.Values) ([]byte, error) {
+	params.Set("api_key", client.GetAPIKey())
+	params.Set("Recursive", "true")
+	api := client.baseURL.JoinPath("Items")
+	api.RawQuery = params.Encode()
+
+	resp, err := client.client.Get(api.String())
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("查询 Items 失败，HTTP 状态码：%d，响应体：%s", resp.StatusCode, string(body))
+	}
+	return body, nil
+}
+
 // 获取index.html内容 API：/web/index.html
 func (client *Client) GetIndexHtml() ([]byte, error) {
 	resp, err := utils.GetHTTPClient().Get(client.baseURL.JoinPath("web/index.html").String())

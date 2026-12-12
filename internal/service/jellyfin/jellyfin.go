@@ -82,6 +82,38 @@ func (client *Client) ItemsServiceQueryItem(ids string, limit int, fields string
 	return itemResponse, nil
 }
 
+// QueryItems 查询 Items API，返回原始响应体
+//
+// 供预提取等服务使用，调用方可自由指定查询参数；使用授权头以兼容 Jellyfin 12
+func (client *Client) QueryItems(params url.Values) ([]byte, error) {
+	api := client.baseURL.JoinPath("Items")
+	api.RawQuery = params.Encode()
+
+	req, err := http.NewRequest(http.MethodGet, api.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", fmt.Sprintf("MediaBrowser Token=\"%s\"", client.GetAPIKey()))
+
+	resp, err := client.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("查询 Items 失败，HTTP 状态码：%d，响应体：%s", resp.StatusCode, string(body))
+	}
+	if len(body) == 0 {
+		return nil, fmt.Errorf("查询 Items 返回空响应体")
+	}
+	return body, nil
+}
+
 // 获取 Jellyfin 实例
 func New(baseURL string, apiKey string) (*Client, error) {
 	parsedURL, err := url.Parse(baseURL)
