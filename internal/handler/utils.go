@@ -134,6 +134,7 @@ func getFinalURL(client *http.Client, rawURL string, ua string) (string, error) 
 	} else {
 		method = http.MethodHead
 	}
+	retriedWithGet := false // HEAD 被上游拒绝时，是否已改用 GET 重试
 
 	// 跟踪重定向链
 	for i := 0; i <= MaxRedirectAttempts; i++ {
@@ -166,9 +167,18 @@ func getFinalURL(client *http.Client, rawURL string, ua string) (string, error) 
 			continue
 		}
 
-		// 非 2xx 响应说明没拿到可播放的直链（如 403 链接失效、404、5xx），
-		// 返回错误让上层回退使用原始 URL，避免把失效地址写进缓存
+		// 非 2xx 响应说明没拿到可播放的直链（如 403 链接失效、404、5xx）。
+		// 但不少 CDN / 网盘 / OpenList 直链会拒绝 HEAD（403/405）而允许 GET，
+		// 直接判失败会让外部播放器（MX Player 等）拿不到可播放地址，
+		// 因此先改用 GET 重试一次，仍失败才认为解析失败
 		if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+			if method == http.MethodHead && !retriedWithGet {
+				retriedWithGet = true
+				method = http.MethodGet
+				delete(visited, currentURL)
+				logging.Debugf("HEAD 请求 %s 返回 %d，改用 GET 重试", currentURL, resp.StatusCode)
+				continue
+			}
 			return "", fmt.Errorf("响应状态码异常（%d），无法获取最终 URL", resp.StatusCode)
 		}
 
