@@ -52,8 +52,35 @@ func responseModifyCreater(rewrite func(*httputil.ProxyRequest), modifyResponseF
 	}
 
 	return func(ctx *gin.Context) {
+		// 记录客户端侧地址，供 PlaybackInfo 重写时生成绝对 URL（App 外部播放器需要完整地址）
+		ctx.Request.Header.Set("X-MediaWarp-Client-Host", ctx.Request.Host)
+		ctx.Request.Header.Set("X-MediaWarp-Client-Proto", requestProto(ctx.Request))
 		proxy.ServeHTTP(ctx.Writer, ctx.Request)
 	}
+}
+
+// requestProto 推断客户端访问协议
+func requestProto(req *http.Request) string {
+	if forwarded := req.Header.Get("X-Forwarded-Proto"); forwarded != "" {
+		return forwarded
+	}
+	if req.TLS != nil {
+		return "https"
+	}
+	return "http"
+}
+
+// clientBaseURL 生成客户端访问的基地址（scheme://host），无法推断时返回空串
+func clientBaseURL(req *http.Request) string {
+	host := req.Header.Get("X-MediaWarp-Client-Host")
+	if host == "" {
+		return ""
+	}
+	proto := req.Header.Get("X-MediaWarp-Client-Proto")
+	if proto == "" {
+		proto = requestProto(req)
+	}
+	return proto + "://" + host
 }
 
 // 不区分大小写地获取查询参数值
@@ -188,6 +215,20 @@ func getFinalURL(client *http.Client, rawURL string, ua string) (string, error) 
 	}
 
 	return "", ErrMaxRedirectsExceeded
+}
+
+// itemIDFromVideoPath 从 /Videos/{id}/stream 路径中提取条目 ID
+//
+// 部分客户端（尤其 App 外部播放）只带 MediaSource ID，不带条目 ID，
+// 需要从请求路径中取回条目 ID 作为查询兜底
+func itemIDFromVideoPath(path string) string {
+	segments := strings.Split(strings.Trim(path, "/"), "/")
+	for index, segment := range segments {
+		if strings.EqualFold(segment, "videos") && index+1 < len(segments) {
+			return segments[index+1]
+		}
+	}
+	return ""
 }
 
 var jsonChainOption = &sjson.Options{

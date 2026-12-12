@@ -208,6 +208,7 @@ func (handler *EmbyHandler) ModifyPlaybackInfo(rw *http.Response) error {
 				*mediasource.ItemID,
 				*mediasource.ID,
 				mediasource.DirectStreamURL,
+				clientBaseURL(rw.Request),
 			)
 
 		case constants.AlistStrm: // AlistStm 设置支持直链播放并且禁止转码
@@ -220,6 +221,7 @@ func (handler *EmbyHandler) ModifyPlaybackInfo(rw *http.Response) error {
 				mediasource.DirectStreamURL,
 				*item.Path,
 				mediasource.Size,
+				clientBaseURL(rw.Request),
 			)
 		}
 
@@ -260,17 +262,32 @@ func (handler *EmbyHandler) VideosHandler(ctx *gin.Context) {
 	// EmbyServer <= 4.8 ====> mediaSourceID = 343121
 	// EmbyServer >= 4.9 ====> mediaSourceID = mediasource_31
 	mediaSourceID := ctx.Query("mediasourceid")
-
-	logging.Debugf("请求 ItemsServiceQueryItem：%s", mediaSourceID)
 	mediaSourceID_without_prefix := strings.Replace(mediaSourceID, "mediasource_", "", 1)
-	itemResponse, err := handler.client.ItemsServiceQueryItem(mediaSourceID_without_prefix, 1, "Path,MediaSources") // 查询 item 需要去除前缀仅保留数字部分
-	if err != nil {
-		logging.Warning("请求 ItemsServiceQueryItem 失败：", err)
-		handler.ReverseProxy(ctx.Writer, ctx.Request)
-		return
+
+	// 部分客户端（尤其 App 外部播放）传的是 MediaSource 的 ID 而不是条目 ID，
+	// 先按 MediaSourceID 查询，查不到再用请求路径中的 ItemID 兜底
+	var (
+		itemResponse *emby.EmbyResponse
+		err          error
+	)
+	if mediaSourceID_without_prefix != "" {
+		logging.Debugf("请求 ItemsServiceQueryItem（MediaSourceID）：%s", mediaSourceID)
+		itemResponse, err = handler.client.ItemsServiceQueryItem(mediaSourceID_without_prefix, 1, "Path,MediaSources")
+		if err != nil {
+			logging.Warning("请求 ItemsServiceQueryItem 失败：", err)
+		}
+	}
+	if itemResponse == nil || len(itemResponse.Items) == 0 {
+		if pathItemID := itemIDFromVideoPath(orginalPath); pathItemID != "" {
+			logging.Debugf("按 MediaSourceID 未找到条目，改用路径中的 ItemID 重试：%s", pathItemID)
+			itemResponse, err = handler.client.ItemsServiceQueryItem(pathItemID, 1, "Path,MediaSources")
+			if err != nil {
+				logging.Warning("按 ItemID 请求 ItemsServiceQueryItem 失败：", err)
+			}
+		}
 	}
 
-	if len(itemResponse.Items) == 0 {
+	if itemResponse == nil || len(itemResponse.Items) == 0 {
 		logging.Warningf("ItemsServiceQueryItem 返回空结果，mediaSourceID: %s", mediaSourceID)
 		handler.ReverseProxy(ctx.Writer, ctx.Request)
 		return
@@ -293,7 +310,7 @@ func (handler *EmbyHandler) VideosHandler(ctx *gin.Context) {
 		}
 		logging.Debugf("mediasource.ID: %s ; mediaSourceID: %s ; mediaSourceID_without_prefix: %s", *mediasource.ID, mediaSourceID, mediaSourceID_without_prefix)
 		// EmbyServer >= 4.9 返回的ID带有前缀mediasource_
-		if strings.Replace(*mediasource.ID, "mediasource_", "", 1) == mediaSourceID_without_prefix {
+		if mediaSourceID_without_prefix == "" || strings.Replace(*mediasource.ID, "mediasource_", "", 1) == mediaSourceID_without_prefix {
 			if mediasource.Path == nil {
 				logging.Warningf("MediaSource (ID: %s) 的 Path 为空", *mediasource.ID)
 				handler.ReverseProxy(ctx.Writer, ctx.Request)
@@ -322,6 +339,10 @@ func (handler *EmbyHandler) VideosHandler(ctx *gin.Context) {
 			}
 		}
 	}
+
+	// 没有匹配到可处理的 MediaSource（例如 App 传了非常规 ID），回退给上游处理
+	logging.Debugf("未匹配到 MediaSource，回退上游：mediaSourceID=%s", mediaSourceID)
+	handler.ReverseProxy(ctx.Writer, ctx.Request)
 }
 
 // 修改字幕

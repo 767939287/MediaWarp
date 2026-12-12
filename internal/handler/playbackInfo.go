@@ -13,7 +13,7 @@ import (
 	"github.com/AkimioJR/MediaWarp/utils"
 )
 
-func processHTTPStrmPlaybackInfo(jsonChain *utils.JsonChain, bsePath string, itemId string, id string, directStreamURL *string) {
+func processHTTPStrmPlaybackInfo(jsonChain *utils.JsonChain, bsePath string, itemId string, id string, directStreamURL *string, baseURL string) {
 	startTime := time.Now()
 	defer func() {
 		logging.Debugf("处理 HTTPStrm %s PlaybackInfo 耗时：%s", id, time.Since(startTime))
@@ -50,7 +50,7 @@ func processHTTPStrmPlaybackInfo(jsonChain *utils.JsonChain, bsePath string, ite
 		if err != nil {
 			logging.Warning("解析API键值对失败：", err)
 		}
-		directStreamURL := fmt.Sprintf("/Videos/%s/stream?MediaSourceId=%s&Static=true&%s", itemId, id, apikeypair)
+		directStreamURL := fmt.Sprintf("%s/Videos/%s/stream?MediaSourceId=%s&Static=true&%s", baseURL, itemId, id, apikeypair)
 		jsonChain.Set(
 			bsePath+"DirectStreamUrl",
 			directStreamURL,
@@ -60,7 +60,7 @@ func processHTTPStrmPlaybackInfo(jsonChain *utils.JsonChain, bsePath string, ite
 	logging.Infof("Media(id: %s) %s", id, strings.Join(msgs, ", "))
 }
 
-func processAlistStrmPlaybackInfo(jsonChain *utils.JsonChain, bsePath string, itemId string, id string, alistAddr string, directStreamURL *string, filepath string, size *int64) {
+func processAlistStrmPlaybackInfo(jsonChain *utils.JsonChain, bsePath string, itemId string, id string, alistAddr string, directStreamURL *string, filepath string, size *int64, baseURL string) {
 	startTime := time.Now()
 	defer func() {
 		logging.Debugf("处理 AlistStrm %s PlaybackInfo 耗时：%s", id, time.Since(startTime))
@@ -109,7 +109,7 @@ func processAlistStrmPlaybackInfo(jsonChain *utils.JsonChain, bsePath string, it
 		if err != nil {
 			logging.Warning("解析API键值对失败：", err)
 		}
-		directStreamURL := fmt.Sprintf("/Videos/%s/stream?MediaSourceId=%s&Static=true&%s", itemId, id, apikeypair)
+		directStreamURL := fmt.Sprintf("%s/Videos/%s/stream?MediaSourceId=%s&Static=true&%s", baseURL, itemId, id, apikeypair)
 		jsonChain.Set(
 			bsePath+"DirectStreamUrl",
 			directStreamURL,
