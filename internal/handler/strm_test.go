@@ -112,10 +112,11 @@ func TestHTTPStrmHandlerIgnoresEmptyCacheEntry(t *testing.T) {
 	origin := srv.URL + "/play/abc"
 
 	// 构造历史版本留下的空值缓存条目
-	if err := handler.cache.Set(origin, []byte("")); err != nil {
+	key := strmCacheKey(origin, "test-ua")
+	if err := handler.cache.Set(key, []byte("")); err != nil {
 		t.Fatalf("写入测试缓存失败：%v", err)
 	}
-	if err := handler.prefetchCache.Set(origin, []byte("")); err != nil {
+	if err := handler.prefetchCache.Set(key, []byte("")); err != nil {
 		t.Fatalf("写入测试缓存失败：%v", err)
 	}
 
@@ -158,5 +159,39 @@ func TestHTTPStrmHandlerCachesSuccessfulURL(t *testing.T) {
 	upstreamBroken.Store(true) // 上游故障后仍应命中缓存
 	if got := handler.Handle(origin, "test-ua"); got != want {
 		t.Fatalf("成功结果未被缓存，期望 %q，实际 %q", want, got)
+	}
+}
+
+// 不同 UA 的解析结果必须隔离：部分 CDN（如 115）直链与解析时的 UA 绑定
+func TestHTTPStrmCacheIsolatedByUserAgent(t *testing.T) {
+	setupStrmTestConfig()
+
+	var target atomic.Value
+	target.Store("/final-a")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/play" {
+			http.Redirect(w, r, target.Load().(string), http.StatusFound)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	handler, err := newHTTPStrmHandler(true)
+	if err != nil {
+		t.Fatalf("创建 HTTPStrm 处理器失败：%v", err)
+	}
+
+	origin := srv.URL + "/play"
+	if got := handler.Handle(origin, "ua-a"); got != srv.URL+"/final-a" {
+		t.Fatalf("ua-a 首次解析错误：%q", got)
+	}
+
+	target.Store("/final-b")
+	if got := handler.Handle(origin, "ua-b"); got != srv.URL+"/final-b" {
+		t.Fatalf("ua-b 不应命中 ua-a 的缓存，实际 %q", got)
+	}
+	if got := handler.Handle(origin, "ua-a"); got != srv.URL+"/final-a" {
+		t.Fatalf("ua-a 应命中自己的缓存，实际 %q", got)
 	}
 }

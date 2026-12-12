@@ -363,7 +363,7 @@ func TestPrefetchCurrentItemAllVersions(t *testing.T) {
 	service.doPrefetch("200", "test-ua", false)
 
 	for _, origin := range []string{srv.URL + "/play/cd1", srv.URL + "/play/cd2"} {
-		cached, err := strm.cache.Get(origin)
+		cached, err := strm.cache.Get(strmCacheKey(origin, "test-ua"))
 		if err != nil {
 			t.Fatalf("版本 %s 未被预读进缓存：%v", origin, err)
 		}

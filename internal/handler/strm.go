@@ -80,11 +80,12 @@ func (handler *HTTPStrmHandler) Handle(content string, ua string) string {
 		return content
 	}
 
+	key := strmCacheKey(content, ua)
 	if handler.cache != nil {
-		if cachedURL, ok := takeValidCachedURL(handler.cache, "HTTPStrm", content); ok {
+		if cachedURL, ok := takeValidCachedURL(handler.cache, "HTTPStrm", key); ok {
 			// 命中缓存后重新写入，重置 TTL 以延长存活期到下一次提取，
 			// 保证预提取的直链不会在播放中途因 TTL 到期而失效
-			if err := handler.cache.Set(content, []byte(cachedURL)); err != nil {
+			if err := handler.cache.Set(key, []byte(cachedURL)); err != nil {
 				logging.Warning("续期 HTTPStrm 缓存失败: ", err)
 			}
 			logging.Infof("HTTPStrm 重定向至: %s (缓存)", cachedURL)
@@ -94,9 +95,9 @@ func (handler *HTTPStrmHandler) Handle(content string, ua string) string {
 
 	// 二级兜底：查预提取长 TTL 缓存，命中则回填常规缓存并返回
 	if handler.prefetchCache != nil {
-		if cachedURL, ok := takeValidCachedURL(handler.prefetchCache, "预提取", content); ok {
+		if cachedURL, ok := takeValidCachedURL(handler.prefetchCache, "预提取", key); ok {
 			if handler.cache != nil {
-				if err := handler.cache.Set(content, []byte(cachedURL)); err != nil {
+				if err := handler.cache.Set(key, []byte(cachedURL)); err != nil {
 					logging.Warning("回填 HTTPStrm 缓存失败: ", err)
 				}
 			}
@@ -143,17 +144,26 @@ func (handler *HTTPStrmHandler) resolveAndCache(content string, ua string) (stri
 		return "", fmt.Errorf("解析结果为空")
 	}
 
+	key := strmCacheKey(content, ua)
 	if handler.cache != nil {
-		if err := handler.cache.Set(content, []byte(finalURL)); err != nil {
+		if err := handler.cache.Set(key, []byte(finalURL)); err != nil {
 			logging.Warning("缓存 HTTPStrm URL 失败: ", err)
 		}
 	}
 	if handler.prefetchCache != nil {
-		if err := handler.prefetchCache.Set(content, []byte(finalURL)); err != nil {
+		if err := handler.prefetchCache.Set(key, []byte(finalURL)); err != nil {
 			logging.Warning("缓存预提取直链失败: ", err)
 		}
 	}
 	return finalURL, nil
+}
+
+// strmCacheKey 生成 HTTPStrm 缓存 key
+//
+// 必须带上 UA：部分 CDN（如 115）会把直链与解析时的 User-Agent 绑定，
+// 若不同客户端共用同一个缓存值，会拿到给别的 UA 签名的地址而播放失败
+func strmCacheKey(content string, ua string) string {
+	return content + "\x00" + ua
 }
 
 // takeValidCachedURL 读取缓存中的有效直链
