@@ -15,9 +15,10 @@ import (
 
 // 模拟 Items API 的客户端
 type fakeItemsClient struct {
-	mu       sync.Mutex
-	requests []url.Values
-	// blocking 非空时，第一次 Ids 查询会阻塞，直到该 channel 被关闭
+	baseURL string // 用于构造分碟直链
+
+	mu           sync.Mutex
+	requests     []url.Values
 	blocking     chan struct{}
 	blockStarted chan struct{}
 	blockOnce    sync.Once
@@ -41,18 +42,48 @@ func (f *fakeItemsClient) QueryItems(params url.Values) ([]byte, error) {
 	switch {
 	case params.Get("Ids") == "100":
 		body["Items"] = []any{map[string]any{
-			"Id": "100", "RunTimeTicks": 600000000, "SeriesId": "s1", "SeasonId": "sea1", "IndexNumber": 1,
+			"Id": "100", "RunTimeTicks": 600000000, "SeriesId": "s1", "SeasonId": "sea1",
+			"ParentIndexNumber": 1, "IndexNumber": 1,
 		}}
 	case params.Get("Ids") == "102":
 		body["Items"] = []any{map[string]any{
 			"Id": "102", "Path": "/media/strm/http/102.strm",
-			"MediaSources": []any{map[string]any{"Id": "102", "Path": "http://127.0.0.1:1/play/102"}},
+			"MediaSources": []any{map[string]any{"Id": "102", "Path": f.baseURL + "/play/102"}},
+		}}
+	case params.Get("Ids") == "200": // 电影：同一个条目的 CD1/CD2 两个 MediaSource 版本
+		body["Items"] = []any{map[string]any{
+			"Id": "200", "RunTimeTicks": 600000000, "Path": "/media/strm/http/movie-cd1.strm",
+			"MediaSources": []any{
+				map[string]any{"Id": "200-a", "Path": f.baseURL + "/play/cd1"},
+				map[string]any{"Id": "200-b", "Path": f.baseURL + "/play/cd2"},
+			},
+		}}
+	case params.Get("Ids") == "300": // 多碟：主条目 + AdditionalParts
+		body["Items"] = []any{map[string]any{
+			"Id": "300", "Path": "/media/strm/http/multipart-cd1.strm",
+			"MediaSources": []any{map[string]any{"Id": "300-a", "Path": f.baseURL + "/play/cd1"}},
 		}}
 	case params.Get("ParentId") == "sea1":
 		body["Items"] = []any{
 			map[string]any{"Id": "101", "IndexNumber": 1},
 			map[string]any{"Id": "102", "IndexNumber": 2},
 		}
+	case params.Get("ParentId") == "s1": // 跨季：S01E12 的下一集是 S02E01
+		body["Items"] = []any{
+			map[string]any{"Id": "111", "ParentIndexNumber": 1, "IndexNumber": 12},
+			map[string]any{"Id": "201", "ParentIndexNumber": 2, "IndexNumber": 1},
+		}
+	}
+	return json.Marshal(body)
+}
+
+func (f *fakeItemsClient) QueryAdditionalParts(itemID string) ([]byte, error) {
+	body := map[string]any{"Items": []any{}}
+	if itemID == "300" {
+		body["Items"] = []any{map[string]any{
+			"Id": "301", "Path": "/media/strm/http/multipart-cd2.strm",
+			"MediaSources": []any{map[string]any{"Id": "301-a", "Path": f.baseURL + "/play/cd2"}},
+		}}
 	}
 	return json.Marshal(body)
 }
@@ -94,13 +125,11 @@ func TestHTTPStrmRefreshResolvesAgain(t *testing.T) {
 		t.Fatalf("首次解析结果错误：%q", got)
 	}
 
-	// 直链变化后，普通 Handle 仍应命中缓存
 	target.Store("/final-b")
 	if got := handler.Handle(origin, "test-ua"); got != srv.URL+"/final-a" {
 		t.Fatalf("普通请求应命中缓存，实际 %q", got)
 	}
 
-	// 定时刷新必须拿到新的直链，并覆盖缓存
 	refreshed, err := handler.Refresh(origin, "test-ua")
 	if err != nil {
 		t.Fatalf("刷新直链失败：%v", err)
@@ -169,7 +198,6 @@ func TestPrefetchServiceTimerLifecycle(t *testing.T) {
 		t.Fatalf("播放开始后应创建 1 个定时器，实际 %d 个", got)
 	}
 
-	// 重复开始同一集：旧定时器应被替换而不是叠加
 	service.OnPlaybackStart("100", "test-ua")
 	if got := timerCount(service); got != 1 {
 		t.Fatalf("重复播放开始后定时器数量应为 1，实际 %d 个", got)
@@ -210,24 +238,10 @@ func TestPrefetchServiceStopDuringStart(t *testing.T) {
 	close(block)
 	<-done // 等待启动流程退出，避免其与后续用例并发访问配置
 
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if timerCount(service) == 0 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-
 	if got := timerCount(service); got != 0 {
 		t.Fatalf("停止后不应创建定时器，实际仍有 %d 个", got)
 	}
 	service.Wait()
-}
-
-func timerCount(service *PrefetchService) int {
-	service.mu.Lock()
-	defer service.mu.Unlock()
-	return len(service.timers)
 }
 
 func TestPrefetchInterval(t *testing.T) {
@@ -244,38 +258,43 @@ func TestPrefetchInterval(t *testing.T) {
 
 // 固定响应的 Items 客户端，用于解析逻辑测试
 type staticItemsClient struct {
-	body string
-	err  error
+	itemsBody string
+	partsBody string
+	err       error
 }
 
 func (c staticItemsClient) QueryItems(url.Values) ([]byte, error) {
-	return []byte(c.body), c.err
+	return []byte(c.itemsBody), c.err
+}
+
+func (c staticItemsClient) QueryAdditionalParts(string) ([]byte, error) {
+	return []byte(c.partsBody), c.err
 }
 
 func TestQueryItemRuntimeMissingIndex(t *testing.T) {
 	// 缺少 IndexNumber 时必须返回 -1，避免被当成第 1 集而预取错误的目标
 	service := &PrefetchService{client: staticItemsClient{
-		body: `{"Items":[{"Id":"x","RunTimeTicks":10000000,"SeriesId":"s","SeasonId":"sea"}]}`,
+		itemsBody: `{"Items":[{"Id":"x","RunTimeTicks":10000000,"SeriesId":"s","SeasonId":"sea"}]}`,
 	}}
 
-	runTimeTicks, seriesID, seasonID, indexNumber, err := service.queryItemRuntime("x")
+	runTimeTicks, seriesID, seasonID, seasonNumber, indexNumber, err := service.queryItemRuntime("x")
 	if err != nil {
 		t.Fatalf("查询剧集信息失败：%v", err)
 	}
 	if runTimeTicks != 10000000 || seriesID != "s" || seasonID != "sea" {
 		t.Fatalf("字段解析错误：%d %q %q", runTimeTicks, seriesID, seasonID)
 	}
-	if indexNumber != -1 {
-		t.Fatalf("缺少 IndexNumber 时应为 -1，实际 %d", indexNumber)
+	if indexNumber != -1 || seasonNumber != -1 {
+		t.Fatalf("缺少集号/季号时应为 -1，实际 index=%d season=%d", indexNumber, seasonNumber)
 	}
 }
 
 func TestQueryNextEpisodeIDSkipsMissingIndex(t *testing.T) {
 	service := &PrefetchService{client: staticItemsClient{
-		body: `{"Items":[{"Id":"a"},{"Id":"b","IndexNumber":3},{"Id":"c","IndexNumber":2}]}`,
+		itemsBody: `{"Items":[{"Id":"a"},{"Id":"b","IndexNumber":3},{"Id":"c","IndexNumber":2}]}`,
 	}}
 
-	nextID, err := service.queryNextEpisodeID("sea1", 1)
+	nextID, err := service.queryNextEpisodeID("", "sea1", -1, 1)
 	if err != nil {
 		t.Fatalf("查询下一集失败：%v", err)
 	}
@@ -284,18 +303,73 @@ func TestQueryNextEpisodeIDSkipsMissingIndex(t *testing.T) {
 	}
 }
 
-func TestQueryNextEpisodeIDPicksSmallestGreater(t *testing.T) {
+// 季末时必须能跨季找到下一季第 1 集
+func TestQueryNextEpisodeIDCrossSeason(t *testing.T) {
 	setupPrefetchTestConfig()
 
 	client := &fakeItemsClient{}
-	service := &PrefetchService{client: client}
+	service := &PrefetchService{client: client, label: "test"}
 
-	nextID, err := service.queryNextEpisodeID("sea1", 0)
+	nextID, err := service.queryNextEpisodeID("s1", "sea1", 1, 12)
 	if err != nil {
 		t.Fatalf("查询下一集失败：%v", err)
 	}
-	if nextID != "101" {
-		t.Fatalf("应选择大于当前集的最小集号 101，实际 %q", nextID)
+	if nextID != "201" {
+		t.Fatalf("季末应跨季选择 S02E01（201），实际 %q", nextID)
+	}
+}
+
+// Jellyfin Multiple Parts / Emby file stacking：主条目 + AdditionalParts 都要预读
+func TestGetStrmContentIncludesAdditionalParts(t *testing.T) {
+	setupPrefetchTestConfig()
+
+	client := &fakeItemsClient{baseURL: "http://127.0.0.1:1"}
+	service := &PrefetchService{client: client, label: "test"}
+
+	contents, err := service.getStrmContent("300")
+	if err != nil {
+		t.Fatalf("获取 Strm 内容失败：%v", err)
+	}
+	if len(contents) != 2 {
+		t.Fatalf("应包含主条目与分碟共 2 条直链，实际 %d 条：%v", len(contents), contents)
+	}
+	if contents[0] != "http://127.0.0.1:1/play/cd1" || contents[1] != "http://127.0.0.1:1/play/cd2" {
+		t.Fatalf("分碟直链收集错误：%v", contents)
+	}
+}
+
+// 当前条目多版本（同一 item 的 CD1/CD2）也要在播放开始时预读
+func TestPrefetchCurrentItemAllVersions(t *testing.T) {
+	setupPrefetchTestConfig()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/final" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.Redirect(w, r, "/final", http.StatusFound)
+	}))
+	defer srv.Close()
+
+	strm, err := newHTTPStrmHandler(true)
+	if err != nil {
+		t.Fatalf("创建 HTTPStrm 处理器失败：%v", err)
+	}
+	service := newPrefetchService(&fakeItemsClient{baseURL: srv.URL}, strm, "test")
+	if service == nil {
+		t.Fatal("预提取服务未创建")
+	}
+
+	service.doPrefetch("200", "test-ua", false)
+
+	for _, origin := range []string{srv.URL + "/play/cd1", srv.URL + "/play/cd2"} {
+		cached, err := strm.cache.Get(origin)
+		if err != nil {
+			t.Fatalf("版本 %s 未被预读进缓存：%v", origin, err)
+		}
+		if string(cached) != srv.URL+"/final" {
+			t.Fatalf("版本 %s 缓存值错误：%q", origin, string(cached))
+		}
 	}
 }
 
@@ -310,4 +384,10 @@ func TestNewPrefetchServiceRequiresFinalURL(t *testing.T) {
 	if service := newPrefetchService(&fakeItemsClient{}, strm, "test"); service != nil {
 		t.Fatal("未启用最终 URL 解析时不应创建预提取服务")
 	}
+}
+
+func timerCount(service *PrefetchService) int {
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	return len(service.timers)
 }

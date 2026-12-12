@@ -114,6 +114,38 @@ func (client *Client) QueryItems(params url.Values) ([]byte, error) {
 	return body, nil
 }
 
+// QueryAdditionalParts 查询多碟视频的其余分碟 API：/Videos/{Id}/AdditionalParts
+//
+// Jellyfin 的多碟（-cd1/-cd2/-part1）以主条目 + 额外分碟的形式提供，
+// 主条目只代表第一碟，其余分碟需通过该接口获取
+func (client *Client) QueryAdditionalParts(itemID string) ([]byte, error) {
+	api := client.baseURL.JoinPath("Videos", itemID, "AdditionalParts")
+	query := api.Query()
+	query.Set("Fields", "Path,MediaSources")
+	api.RawQuery = query.Encode()
+
+	req, err := http.NewRequest(http.MethodGet, api.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", fmt.Sprintf("MediaBrowser Token=\"%s\"", client.GetAPIKey()))
+
+	resp, err := client.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("查询 AdditionalParts 失败，HTTP 状态码：%d，响应体：%s", resp.StatusCode, string(body))
+	}
+	return body, nil
+}
+
 // 获取 Jellyfin 实例
 func New(baseURL string, apiKey string) (*Client, error) {
 	parsedURL, err := url.Parse(baseURL)

@@ -93,6 +93,33 @@ func (client *Client) QueryItems(params url.Values) ([]byte, error) {
 	return body, nil
 }
 
+// QueryAdditionalParts 查询多碟视频的其余分碟 API：/Videos/{Id}/AdditionalParts
+//
+// Jellyfin/Emby 的多碟（-cd1/-cd2/-part1）以主条目 + 额外分碟的形式提供，
+// 主条目只代表第一碟，其余分碟需通过该接口获取
+func (client *Client) QueryAdditionalParts(itemID string) ([]byte, error) {
+	api := client.baseURL.JoinPath("Videos", itemID, "AdditionalParts")
+	query := api.Query()
+	query.Set("api_key", client.GetAPIKey())
+	query.Set("Fields", "Path,MediaSources")
+	api.RawQuery = query.Encode()
+
+	resp, err := client.client.Get(api.String())
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("查询 AdditionalParts 失败，HTTP 状态码：%d，响应体：%s", resp.StatusCode, string(body))
+	}
+	return body, nil
+}
+
 // 获取index.html内容 API：/web/index.html
 func (client *Client) GetIndexHtml() ([]byte, error) {
 	resp, err := utils.GetHTTPClient().Get(client.baseURL.JoinPath("web/index.html").String())
