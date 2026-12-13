@@ -63,3 +63,51 @@ func TestEmbyVideosHandlerMatchesNormalizedMediaID(t *testing.T) {
 		t.Fatalf("Location 错误：%q", location)
 	}
 }
+
+// Jellyfin 对 .strm 远程 probe 失败时 Protocol 可能不是 Http，
+// 但 MediaSource.Path 仍是可播放的 HTTP 链接，此时也应当 302 而不是回退上游
+func TestEmbyVideosHandlerRedirectsHTTPPathWhenProtocolNotHTTP(t *testing.T) {
+	setupPrefetchTestConfig()
+	config.Prefetch.Enable = false
+
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/final" {
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		http.Redirect(w, r, "/final", http.StatusFound)
+	}))
+	defer origin.Close()
+
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body := map[string]any{"Items": []any{map[string]any{
+			"Id":   "600",
+			"Path": "/media/strm/http/b.strm",
+			"MediaSources": []any{map[string]any{
+				"Id": "600", "Path": origin.URL + "/play", "Protocol": "File",
+			}},
+		}}}
+		_ = json.NewEncoder(w).Encode(body)
+	}))
+	defer upstream.Close()
+
+	h, err := NewEmbyServerHandler(upstream.URL, "test-key")
+	if err != nil {
+		t.Fatalf("创建 Emby 处理器失败：%v", err)
+	}
+
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/Videos/600/stream?mediasourceid=600", nil)
+	ctx.Request.Header.Set("User-Agent", "test-ua")
+
+	h.VideosHandler(ctx)
+
+	if recorder.Code != http.StatusFound {
+		t.Fatalf("Protocol 非 Http 但 Path 是链接时也应 302，实际状态码 %d", recorder.Code)
+	}
+	if location := recorder.Header().Get("Location"); location != origin.URL+"/final" {
+		t.Fatalf("Location 错误：%q", location)
+	}
+}

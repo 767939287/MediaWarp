@@ -217,6 +217,15 @@ func getFinalURL(client *http.Client, rawURL string, ua string) (string, error) 
 	return "", ErrMaxRedirectsExceeded
 }
 
+// isHTTPURL 判断字符串是否为 http(s) 链接
+func isHTTPURL(value string) bool {
+	parsed, err := url.Parse(value)
+	if err != nil {
+		return false
+	}
+	return (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != ""
+}
+
 // normalizeMediaID 规范化媒体服务器 ID 以便比较
 //
 // 不同接口/客户端可能返回带或不带横杠的 GUID（如 0097ee78-1636-... 与 0097ee781636...），

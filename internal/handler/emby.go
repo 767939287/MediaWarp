@@ -331,7 +331,12 @@ func (handler *EmbyHandler) VideosHandler(ctx *gin.Context) {
 	}
 	switch strmFileType {
 	case constants.HTTPStrm:
-		if mediasource.Protocol != nil && *mediasource.Protocol == emby.HTTP {
+		// 常规情况 Protocol 为 Http；Jellyfin 对 .strm 做远程 probe 失败时
+		// Protocol 可能不是 Http，但 MediaSource.Path 仍可能是可播放的 HTTP 链接
+		if (mediasource.Protocol != nil && *mediasource.Protocol == emby.HTTP) || isHTTPURL(*mediasource.Path) {
+			if mediasource.Protocol == nil || *mediasource.Protocol != emby.HTTP {
+				logging.Debugf("MediaSource Protocol 非 Http（%v），但 Path 是 HTTP 链接，按 HTTPStrm 处理", mediasource.Protocol)
+			}
 			ctx.Redirect(http.StatusFound, handler.httpStrmHandler.Handle(*mediasource.Path, ctx.Request.UserAgent()))
 			return
 		}
