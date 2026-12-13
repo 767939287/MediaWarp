@@ -247,42 +247,54 @@ func (handler *JellyfinHandler) VideosHandler(ctx *gin.Context) {
 	}
 
 	strmFileType, opt := recgonizeStrmFileType(*item.Path)
-	for _, mediasource := range item.MediaSources {
-		if mediasource.ID == nil {
+
+	// 规范化 ID 比较：客户端可能去掉 GUID 横杠，接口返回的 ID 可能带横杠
+	matched := -1
+	for index := range item.MediaSources {
+		if item.MediaSources[index].ID == nil {
 			continue
 		}
-		if mediaSourceID == "" || *mediasource.ID == mediaSourceID { // EmbyServer >= 4.9 返回的ID带有前缀mediasource_
-			if mediasource.Path == nil {
-				logging.Warningf("MediaSource (ID: %s) 的 Path 为空", *mediasource.ID)
-				handler.ReverseProxy(ctx.Writer, ctx.Request)
-				return
-			}
-			switch strmFileType {
-			case constants.HTTPStrm:
-				if mediasource.Protocol != nil && *mediasource.Protocol == jellyfin.HTTP {
-					ctx.Redirect(http.StatusFound, handler.httpStrmHandler.Handle(*mediasource.Path, ctx.Request.UserAgent()))
-					return
-				}
-
-			case constants.AlistStrm: // 无需判断 *mediasource.Container 是否以Strm结尾，当 AlistStrm 存储的位置有对应的文件时，*mediasource.Container 会被设置为文件后缀
-				res, err := alistStrmHandler(*mediasource.Path, opt.(string), false)
-				if err != nil {
-					logging.Warningf("获取 AlistStrm 重定向 URL 失败:%#v", err)
-					handler.ReverseProxy(ctx.Writer, ctx.Request)
-					return
-				}
-				ctx.Redirect(http.StatusFound, res.url)
-				return
-
-			case constants.UnknownStrm:
-				handler.proxy.ServeHTTP(ctx.Writer, ctx.Request)
-				return
-			}
+		if mediaSourceID == "" || normalizeMediaID(*item.MediaSources[index].ID) == normalizeMediaID(mediaSourceID) {
+			matched = index
+			break
 		}
 	}
+	// 只有一个 MediaSource 时直接使用，避免因 ID 格式差异漏判
+	if matched < 0 && len(item.MediaSources) == 1 {
+		matched = 0
+	}
+	if matched < 0 {
+		logging.Debugf("未匹配到 MediaSource，回退上游：mediaSourceID=%s", mediaSourceID)
+		handler.proxy.ServeHTTP(ctx.Writer, ctx.Request)
+		return
+	}
 
-	// 没有匹配到可处理的 MediaSource（例如 App 传了非常规 ID），回退给上游处理
-	logging.Debugf("未匹配到 MediaSource，回退上游：mediaSourceID=%s", mediaSourceID)
+	mediasource := &item.MediaSources[matched]
+	if mediasource.Path == nil {
+		logging.Warningf("MediaSource (ID: %s) 的 Path 为空", *mediasource.ID)
+		handler.ReverseProxy(ctx.Writer, ctx.Request)
+		return
+	}
+	switch strmFileType {
+	case constants.HTTPStrm:
+		if mediasource.Protocol != nil && *mediasource.Protocol == jellyfin.HTTP {
+			ctx.Redirect(http.StatusFound, handler.httpStrmHandler.Handle(*mediasource.Path, ctx.Request.UserAgent()))
+			return
+		}
+
+	case constants.AlistStrm: // 无需判断 *mediasource.Container 是否以Strm结尾，当 AlistStrm 存储的位置有对应的文件时，*mediasource.Container 会被设置为文件后缀
+		res, err := alistStrmHandler(*mediasource.Path, opt.(string), false)
+		if err != nil {
+			logging.Warningf("获取 AlistStrm 重定向 URL 失败:%#v", err)
+			handler.ReverseProxy(ctx.Writer, ctx.Request)
+			return
+		}
+		ctx.Redirect(http.StatusFound, res.url)
+		return
+	}
+
+	// 未处理的情况（如 Protocol 不是 HTTP）回退上游
+	logging.Debugf("MediaSource 未命中可处理条件，回退上游：mediaSourceID=%s", mediaSourceID)
 	handler.proxy.ServeHTTP(ctx.Writer, ctx.Request)
 }
 

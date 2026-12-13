@@ -303,45 +303,51 @@ func (handler *EmbyHandler) VideosHandler(ctx *gin.Context) {
 
 	strmFileType, opt := recgonizeStrmFileType(*item.Path)
 
-	for _, mediasource := range item.MediaSources {
-		if mediasource.ID == nil {
-			logging.Debugf("跳过 ID 为空的 MediaSource, mediaSourceID: %s", mediaSourceID)
+	// 规范化 ID 比较：Emby 4.9 的 MediaSource ID 可能带 mediasource_ 前缀
+	matched := -1
+	for index := range item.MediaSources {
+		if item.MediaSources[index].ID == nil {
 			continue
 		}
-		logging.Debugf("mediasource.ID: %s ; mediaSourceID: %s ; mediaSourceID_without_prefix: %s", *mediasource.ID, mediaSourceID, mediaSourceID_without_prefix)
-		// EmbyServer >= 4.9 返回的ID带有前缀mediasource_
-		if mediaSourceID_without_prefix == "" || strings.Replace(*mediasource.ID, "mediasource_", "", 1) == mediaSourceID_without_prefix {
-			if mediasource.Path == nil {
-				logging.Warningf("MediaSource (ID: %s) 的 Path 为空", *mediasource.ID)
-				handler.ReverseProxy(ctx.Writer, ctx.Request)
-				return
-			}
-			switch strmFileType {
-			case constants.HTTPStrm:
-				if mediasource.Protocol != nil && *mediasource.Protocol == emby.HTTP {
-					ctx.Redirect(http.StatusFound, handler.httpStrmHandler.Handle(*mediasource.Path, ctx.Request.UserAgent()))
-					return
-				}
-
-			case constants.AlistStrm: // 无需判断 *mediasource.Container 是否以Strm结尾，当 AlistStrm 存储的位置有对应的文件时，*mediasource.Container 会被设置为文件后缀
-				res, err := alistStrmHandler(*mediasource.Path, opt.(string), false)
-				if err != nil {
-					logging.Warningf("获取 AlistStrm 重定向 URL 失败: %#v", err)
-					handler.ReverseProxy(ctx.Writer, ctx.Request)
-					return
-				}
-				ctx.Redirect(http.StatusFound, res.url)
-				return
-
-			case constants.UnknownStrm:
-				handler.ReverseProxy(ctx.Writer, ctx.Request)
-				return
-			}
+		if mediaSourceID == "" || normalizeMediaID(*item.MediaSources[index].ID) == normalizeMediaID(mediaSourceID) {
+			matched = index
+			break
 		}
 	}
+	if matched < 0 && len(item.MediaSources) == 1 {
+		matched = 0
+	}
+	if matched < 0 {
+		logging.Debugf("未匹配到 MediaSource，回退上游：mediaSourceID=%s", mediaSourceID)
+		handler.ReverseProxy(ctx.Writer, ctx.Request)
+		return
+	}
 
-	// 没有匹配到可处理的 MediaSource（例如 App 传了非常规 ID），回退给上游处理
-	logging.Debugf("未匹配到 MediaSource，回退上游：mediaSourceID=%s", mediaSourceID)
+	mediasource := &item.MediaSources[matched]
+	if mediasource.Path == nil {
+		logging.Warningf("MediaSource (ID: %s) 的 Path 为空", *mediasource.ID)
+		handler.ReverseProxy(ctx.Writer, ctx.Request)
+		return
+	}
+	switch strmFileType {
+	case constants.HTTPStrm:
+		if mediasource.Protocol != nil && *mediasource.Protocol == emby.HTTP {
+			ctx.Redirect(http.StatusFound, handler.httpStrmHandler.Handle(*mediasource.Path, ctx.Request.UserAgent()))
+			return
+		}
+
+	case constants.AlistStrm: // 无需判断 *mediasource.Container 是否以Strm结尾，当 AlistStrm 存储的位置有对应的文件时，*mediasource.Container 会被设置为文件后缀
+		res, err := alistStrmHandler(*mediasource.Path, opt.(string), false)
+		if err != nil {
+			logging.Warningf("获取 AlistStrm 重定向 URL 失败: %#v", err)
+			handler.ReverseProxy(ctx.Writer, ctx.Request)
+			return
+		}
+		ctx.Redirect(http.StatusFound, res.url)
+		return
+	}
+
+	logging.Debugf("MediaSource 未命中可处理条件，回退上游：mediaSourceID=%s", mediaSourceID)
 	handler.ReverseProxy(ctx.Writer, ctx.Request)
 }
 

@@ -5,7 +5,7 @@ import (
 )
 
 var (
-	appVersion string = "v0.3.5"
+	appVersion string = "v0.3.6"
 	commitHash string = "Unkown"
 	buildDate  string = "Unkown"
 )

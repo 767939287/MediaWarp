@@ -217,6 +217,17 @@ func getFinalURL(client *http.Client, rawURL string, ua string) (string, error) 
 	return "", ErrMaxRedirectsExceeded
 }
 
+// normalizeMediaID 规范化媒体服务器 ID 以便比较
+//
+// 不同接口/客户端可能返回带或不带横杠的 GUID（如 0097ee78-1636-... 与 0097ee781636...），
+// Emby 的 MediaSource ID 还可能带 mediasource_ 前缀
+func normalizeMediaID(id string) string {
+	id = strings.ToLower(strings.TrimSpace(id))
+	id = strings.ReplaceAll(id, "mediasource_", "")
+	id = strings.ReplaceAll(id, "-", "")
+	return id
+}
+
 // itemIDFromVideoPath 从 /Videos/{id}/stream 路径中提取条目 ID
 //
 // 部分客户端（尤其 App 外部播放）只带 MediaSource ID，不带条目 ID，
