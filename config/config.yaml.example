@@ -13,6 +13,7 @@
   #   auth: xxxxxxxxxxxx
 
 log:                                        # 日志设定
+  level: info                               # 日志级别（debug、info、warn、error），默认 info；--debug 参数优先
   access:                                   # 访问日志设定
     console: true                           # 是否将访问日志文件输出到终端中
     file: false                             # 是否将访问日志文件记录到文件中

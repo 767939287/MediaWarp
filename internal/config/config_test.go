@@ -117,3 +117,16 @@ servers:
 		t.Fatal("缺少 type 字段时应当返回解析错误")
 	}
 }
+
+func TestValidateLoggerLevel(t *testing.T) {
+	for _, level := range []string{"", "debug", "info", "warn", "warning", "error", "INFO", "Debug"} {
+		if err := validateLoggerLevel(level); err != nil {
+			t.Errorf("合法日志级别 %q 被拒绝：%v", level, err)
+		}
+	}
+	for _, level := range []string{"verbose", "trace", "1", "内网"} {
+		if err := validateLoggerLevel(level); err == nil {
+			t.Errorf("非法日志级别 %q 应被拒绝", level)
+		}
+	}
+}

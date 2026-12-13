@@ -55,6 +55,7 @@ func (s *MediaServerSetting) UnmarshalYAML(value *yaml.Node) error {
 
 // 日志设置
 type LoggerSetting struct {
+	Level         string            `yaml:"level"`   // 日志级别（debug、info、warn、error），默认 info
 	AccessLogger  BaseLoggerSetting `yaml:"access"`  // 访问日志相关配置
 	ServiceLogger BaseLoggerSetting `yaml:"service"` // 服务日志相关配置
 }

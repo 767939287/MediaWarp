@@ -3,6 +3,7 @@ package logging
 import (
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/AkimioJR/MediaWarp/internal/config"
 
@@ -13,6 +14,8 @@ import (
 var (
 	accessLogger  = logrus.New() // 访问日志
 	serviceLogger = logrus.New() // 服务日志
+
+	forcedLevel logrus.Level // 由 --debug 等强制指定的级别，非 0 时优先于配置文件
 )
 
 func init() {
@@ -22,6 +25,13 @@ func init() {
 
 func Init() {
 	serviceLogger.SetReportCaller(false) // 关闭报告调用方
+
+	level := parseLevel(config.Logger.Level)
+	if forcedLevel != 0 { // 命令行 --debug 优先于配置文件
+		level = forcedLevel
+	}
+	accessLogger.SetLevel(level)
+	serviceLogger.SetLevel(level)
 
 	if !config.Logger.AccessLogger.Console { // 访问日志不输出到终端
 		accessLogger.Out = io.Discard
@@ -107,10 +117,25 @@ func Errorf(format string, args ...any) {
 	serviceLogger.Errorf(format, args...)
 }
 
+// 解析配置中的日志级别，无法识别时回退为 Info
+func parseLevel(value string) logrus.Level {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "debug":
+		return logrus.DebugLevel
+	case "warn", "warning":
+		return logrus.WarnLevel
+	case "error":
+		return logrus.ErrorLevel
+	default:
+		return logrus.InfoLevel
+	}
+}
+
 // 服务日志
 //
-// 设置日志级别
+// 设置日志级别（会覆盖配置文件中的 log.level）
 func SetLevel(level logrus.Level) {
+	forcedLevel = level
 	accessLogger.SetLevel(level)
 	serviceLogger.SetLevel(level)
 }

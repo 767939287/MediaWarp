@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/AkimioJR/MediaWarp/constants"
@@ -118,6 +119,10 @@ func loadConfig(path string) error {
 		return err
 	}
 
+	if err := validateLoggerLevel(s.Logger.Level); err != nil {
+		return err
+	}
+
 	Servers = servers
 	Logger = s.Logger
 	Cache = s.Cache
@@ -182,6 +187,16 @@ func normalizeMediaServers(servers []MediaServerSetting) ([]MediaServerSetting, 
 	}
 
 	return normalized, nil
+}
+
+// 校验日志级别
+func validateLoggerLevel(level string) error {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "", "debug", "info", "warn", "warning", "error":
+		return nil
+	default:
+		return fmt.Errorf("log.level 不支持：%s（可选：debug、info、warn、error）", level)
+	}
 }
 
 // 校验媒体服务器地址
